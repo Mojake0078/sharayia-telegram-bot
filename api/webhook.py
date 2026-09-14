@@ -709,4 +709,28 @@ class handler(BaseHTTPRequestHandler):
                 cmd_top(chat_id)
             elif command == "/sector":
                 if arg: cmd_sector(chat_id, arg)
-                else:
+                else: send_message(chat_id, "❌ الصيغة: `/sector أدوية`")
+            elif command == "/stats":
+                cmd_stats(chat_id)
+            elif command == "/update":
+                trigger_update(chat_id)
+            elif command == "/about":
+                cmd_about(chat_id)
+            else:
+                send_message(chat_id, "❓ أمر غير معروف\n\nاكتب `/help` أو `/menu`")
+
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+
+        except Exception as e:
+            print(f"❌ Handler error: {e}")
+            import traceback
+            traceback.print_exc()
+            self.send_response(200)
+            self.end_headers()
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Sharayia Bot is running!")
