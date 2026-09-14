@@ -5,18 +5,16 @@ Vercel Serverless Function
 
 import os
 import json
-import base64
 import requests
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import parse_qs
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 
 # ============================================================
-# الإعدادات (من Vercel Environment Variables)
+# الإعدادات
 # ============================================================
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "")
@@ -33,8 +31,8 @@ TELEGRAM_API = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 # ============================================================
 _data_cache = {"data": None, "time": None}
 
+
 def get_drive_service():
-    """يربط Google Drive"""
     try:
         creds_dict = json.loads(GDRIVE_CREDENTIALS)
     except Exception as e:
@@ -49,8 +47,7 @@ def get_drive_service():
 
 
 def get_bot_data():
-    """يقرأ bot_data.json من Drive (مع cache 5 دقايق)"""
-    # Cache
+    # Cache 5 دقايق
     if _data_cache["data"] and _data_cache["time"]:
         delta = (datetime.now() - _data_cache["time"]).total_seconds()
         if delta < 300:
@@ -61,7 +58,6 @@ def get_bot_data():
         if not service:
             return None
 
-        # البحث عن الملف
         query = f"name='bot_data.json' and '{DRIVE_FOLDER_ID}' in parents and trashed=false"
         results = service.files().list(
             q=query,
@@ -77,7 +73,6 @@ def get_bot_data():
         content = service.files().get_media(fileId=file_id).execute()
         data = json.loads(content.decode("utf-8"))
 
-        # Cache
         _data_cache["data"] = data
         _data_cache["time"] = datetime.now()
         return data
@@ -90,19 +85,18 @@ def get_bot_data():
 # ============================================================
 # Telegram API
 # ============================================================
-def send_message(chat_id, text, parse_mode="Markdown"):
-    """يبعت رسالة تلجرام"""
+def send_message(chat_id, text, parse_mode="Markdown", reply_markup=None):
     try:
-        r = requests.post(
-            f"{TELEGRAM_API}/sendMessage",
-            data={
-                "chat_id": chat_id,
-                "text": text[:4096],
-                "parse_mode": parse_mode,
-                "disable_web_page_preview": True,
-            },
-            timeout=15
-        )
+        payload = {
+            "chat_id": chat_id,
+            "text": text[:4096],
+            "parse_mode": parse_mode,
+            "disable_web_page_preview": True,
+        }
+        if reply_markup:
+            payload["reply_markup"] = json.dumps(reply_markup)
+
+        r = requests.post(f"{TELEGRAM_API}/sendMessage", data=payload, timeout=15)
         return r.status_code == 200
     except Exception as e:
         print(f"⚠️ Send error: {e}")
@@ -110,7 +104,6 @@ def send_message(chat_id, text, parse_mode="Markdown"):
 
 
 def escape_md(text):
-    """يحمي الرموز الخاصة في Markdown"""
     if text is None:
         return "—"
     chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
@@ -120,41 +113,69 @@ def escape_md(text):
     return text
 
 
+def get_main_menu_keyboard():
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🔍 بحث سهم", "callback_data": "hint_search"},
+                {"text": "💰 سعر سهم", "callback_data": "hint_price"},
+            ],
+            [
+                {"text": "📈 تفاصيل كاملة", "callback_data": "hint_stock"},
+                {"text": "📊 مؤشرات فنية", "callback_data": "hint_tech"},
+            ],
+            [
+                {"text": "✨ الأسهم النقية", "callback_data": "cmd_pure"},
+                {"text": "🟢 فرص ممتازة", "callback_data": "cmd_opportunities"},
+            ],
+            [
+                {"text": "🔴 تحذيرات مقاومة", "callback_data": "cmd_warnings"},
+                {"text": "🏆 أفضل R/R", "callback_data": "cmd_top"},
+            ],
+            [
+                {"text": "📊 إحصائيات", "callback_data": "cmd_stats"},
+                {"text": "🔄 تحديث فوري", "callback_data": "cmd_update"},
+            ],
+            [
+                {"text": "ℹ️ عن المشروع", "callback_data": "cmd_about"},
+                {"text": "❓ المساعدة", "callback_data": "cmd_help"},
+            ],
+        ]
+    }
+
+
+def send_main_menu(chat_id, header="🎯 *القائمة الرئيسية*\n\nاختر من الأزرار:"):
+    send_message(chat_id, header, reply_markup=get_main_menu_keyboard())
+
+
 # ============================================================
 # Trigger GitHub Update
 # ============================================================
 def trigger_update(chat_id):
-    """يشغّل GitHub Action"""
     url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/{GH_WORKFLOW}/dispatches"
     headers = {
         "Authorization": f"token {GH_PAT}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    payload = {"ref": "main"}
-
     try:
-        r = requests.post(url, headers=headers, json=payload, timeout=15)
+        r = requests.post(url, headers=headers, json={"ref": "main"}, timeout=15)
         if r.status_code == 204:
             send_message(chat_id,
                 "🔄 *تم بدء التحديث*\n\n"
                 "⏳ استنى ~7 دقايق\n"
-                "📱 هيتم إرسال التقرير تلقائيًا على تلجرام"
+                "📱 هيتم إرسال التقرير تلقائيًا"
             )
-            return True
         else:
             send_message(chat_id, f"❌ فشل التحديث: {r.status_code}")
-            return False
     except Exception as e:
         send_message(chat_id, f"❌ خطأ: {escape_md(str(e))}")
-        return False
 
 
 # ============================================================
-# Helper: البحث عن سهم
+# Helper
 # ============================================================
 def find_stock(data, code):
-    """يبحث عن سهم بالرمز"""
     code = code.upper().strip()
     for stock in data.get("stocks", []):
         if str(stock.get("الرمز", "")).upper() == code:
@@ -170,11 +191,9 @@ def cmd_start(chat_id):
         "👋 *أهلاً بك في Sharayia Stocks Bot!*\n\n"
         "🎯 تحليل الأسهم الشرعية في البورصة المصرية\n"
         "📊 84 سهم × 6 مصادر شرعية\n"
-        "📈 مؤشرات فنية متقدمة\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "📖 اكتب `/help` لعرض كل الأوامر\n"
-        "🔍 مثال: `/search BIOC`"
+        "📈 مؤشرات فنية متقدمة"
     )
+    send_main_menu(chat_id)
 
 
 def cmd_help(chat_id):
@@ -195,18 +214,15 @@ def cmd_help(chat_id):
         "━━━ 📈 *عام* ━━━\n"
         "📊 `/stats` — إحصائيات السوق\n"
         "🔄 `/update` — تحديث فوري\n"
-        "ℹ️ `/about` — عن المشروع\n\n"
-        "━━━ 💡 *أمثلة* ━━━\n"
-        "`/search BIOC`\n"
-        "`/price KRDI`\n"
-        "`/sector أدوية`"
+        "📱 `/menu` — القائمة الرئيسية\n"
+        "ℹ️ `/about` — عن المشروع"
     )
 
 
 def cmd_search(chat_id, code):
     data = get_bot_data()
     if not data:
-        send_message(chat_id, "❌ لا توجد بيانات متاحة")
+        send_message(chat_id, "❌ لا توجد بيانات")
         return
 
     stock = find_stock(data, code)
@@ -217,8 +233,7 @@ def cmd_search(chat_id, code):
     sources = str(stock.get("المصادر المتفقة", "")).split(" ، ")
     count = stock.get("عدد المصادر الخضراء", 0)
     refused = 6 - int(count) if count else 0
-
-    sources_list = "\n".join([f"• {escape_md(s)}" for s in sources if s]) if sources else "• —"
+    sources_list = "\n".join([f"• {escape_md(s)}" for s in sources if s]) or "• —"
 
     msg = (
         f"🔍 *نتيجة البحث: {escape_md(stock.get('الرمز', ''))}*\n\n"
@@ -248,11 +263,6 @@ def cmd_price(chat_id, code):
         send_message(chat_id, f"❌ لم يتم العثور على: `{escape_md(code)}`")
         return
 
-    rsi = stock.get("RSI", "—")
-    rsi_status = stock.get("RSI_حالة", "—")
-    macd = stock.get("MACD_حالة", "—")
-    stoch = stock.get("Stochastic", "—")
-
     msg = (
         f"💰 *أسعار: {escape_md(stock.get('الرمز', ''))}*\n\n"
         f"📊 *{escape_md(stock.get('اسم السهم', ''))}*\n\n"
@@ -271,9 +281,9 @@ def cmd_price(chat_id, code):
         f"💵 القيمة السوقية: {escape_md(stock.get('القيمة_السوقية', '—'))}\n\n"
         f"━━━ 📊 *المؤشرات* ━━━\n"
         f"📈 الاتجاه: {escape_md(stock.get('الاتجاه', '—'))}\n"
-        f"⚡ RSI: {rsi} ({escape_md(rsi_status)})\n"
-        f"📊 MACD: {escape_md(macd)}\n"
-        f"🎯 Stochastic: {stoch}\n\n"
+        f"⚡ RSI: {escape_md(stock.get('RSI', '—'))} ({escape_md(stock.get('RSI_حالة', '—'))})\n"
+        f"📊 MACD: {escape_md(stock.get('MACD_حالة', '—'))}\n"
+        f"🎯 Stochastic: {escape_md(stock.get('Stochastic', '—'))}\n\n"
         f"━━━ 🎯 *التحليل* ━━━\n"
         f"🎯 الإشارة: {escape_md(stock.get('الإشارة', '—'))}\n"
         f"📈 R/R: {escape_md(stock.get('R/R', '—'))}\n"
@@ -393,10 +403,7 @@ def cmd_volume(chat_id, code):
         f"الافتتاح: {escape_md(stock.get('الافتتاح', '—'))}\n"
         f"الأعلى: {escape_md(stock.get('الأعلى', '—'))}\n"
         f"الأدنى: {escape_md(stock.get('الأدنى', '—'))}\n"
-        f"إغلاق سابق: {escape_md(stock.get('إغلاق_سابق_Mubasher', '—'))}\n\n"
-        f"━━━ 📊 *المالية* ━━━\n"
-        f"P/E: {escape_md(stock.get('مكرر_الربحية', '—'))}\n"
-        f"EPS: {escape_md(stock.get('ربحية_السهم', '—'))}"
+        f"إغلاق سابق: {escape_md(stock.get('إغلاق_سابق_Mubasher', '—'))}"
     )
     send_message(chat_id, msg)
 
@@ -420,7 +427,7 @@ def cmd_pure(chat_id):
 
     for s in stocks[:15]:
         lines.append(
-            f"✨ *{escape_md(s.get('الرمز', ''))}* — {escape_md(s.get('اسم السهم', '')[:30])}\n"
+            f"✨ *{escape_md(s.get('الرمز', ''))}* — {escape_md(str(s.get('اسم السهم', ''))[:30])}\n"
             f"   💰 {escape_md(s.get('السعر_المعتمد', '—'))} | "
             f"🎯 {escape_md(s.get('الإشارة', '—'))}\n"
         )
@@ -450,7 +457,7 @@ def cmd_opportunities(chat_id):
 
     for s in stocks[:15]:
         lines.append(
-            f"🟢 *{escape_md(s.get('الرمز', ''))}* — {escape_md(s.get('اسم السهم', '')[:30])}\n"
+            f"🟢 *{escape_md(s.get('الرمز', ''))}* — {escape_md(str(s.get('اسم السهم', ''))[:30])}\n"
             f"   💰 {escape_md(s.get('السعر_المعتمد', '—'))} | "
             f"📈 R/R: {escape_md(s.get('R/R', '—'))}\n"
         )
@@ -476,7 +483,7 @@ def cmd_warnings(chat_id):
 
     for s in stocks[:15]:
         lines.append(
-            f"🔴 *{escape_md(s.get('الرمز', ''))}* — {escape_md(s.get('اسم السهم', '')[:30])}\n"
+            f"🔴 *{escape_md(s.get('الرمز', ''))}* — {escape_md(str(s.get('اسم السهم', ''))[:30])}\n"
             f"   💰 {escape_md(s.get('السعر_المعتمد', '—'))} | "
             f"📊 {escape_md(s.get('% للمقاومة 1', '—'))}%\n"
         )
@@ -490,14 +497,20 @@ def cmd_top(chat_id):
         send_message(chat_id, "❌ لا توجد بيانات")
         return
 
-    stocks = sorted(
-        [s for s in data.get("stocks", []) if s.get("R/R")],
-        key=lambda x: float(x.get("R/R", 0)) if x.get("R/R") else 0,
-        reverse=True
-    )[:10]
+    try:
+        stocks = sorted(
+            [s for s in data.get("stocks", []) if s.get("R/R")],
+            key=lambda x: float(x.get("R/R", 0)) if x.get("R/R") else 0,
+            reverse=True
+        )[:10]
+    except:
+        stocks = []
 
-    lines = [f"🏆 *أفضل 10 أسهم حسب R/R*\n",
-             "━━━━━━━━━━━━━━━━━━━━\n"]
+    if not stocks:
+        send_message(chat_id, "❌ لا توجد بيانات كافية")
+        return
+
+    lines = [f"🏆 *أفضل 10 أسهم حسب R/R*\n", "━━━━━━━━━━━━━━━━━━━━\n"]
 
     for i, s in enumerate(stocks, 1):
         lines.append(
@@ -531,20 +544,12 @@ def cmd_sector(chat_id, sector_name):
     for s in stocks[:20]:
         lines.append(
             f"• *{escape_md(s.get('الرمز', ''))}* — "
-            f"{escape_md(s.get('اسم السهم', '')[:25])}\n"
+            f"{escape_md(str(s.get('اسم السهم', ''))[:25])}\n"
             f"  💰 {escape_md(s.get('السعر_المعتمد', '—'))} | "
             f"✨ {s.get('عدد المصادر الخضراء', 0)}/6\n"
         )
 
     send_message(chat_id, "\n".join(lines))
-
-
-def cmd_history(chat_id, code):
-    send_message(chat_id,
-        f"📅 *تاريخ السهم*\n\n"
-        f"⏳ الميزة دي هتكون متاحة قريبًا\n"
-        f"📊 هنضيفها في التحديث القادم"
-    )
 
 
 def cmd_stats(chat_id):
@@ -571,11 +576,7 @@ def cmd_stats(chat_id):
         f"🔴 تحذير مقاومة: {stats.get('warning', 0)}\n\n"
         f"━━━ 📊 *مؤشرات* ━━━\n"
         f"📈 متوسط R/R: {stats.get('avg_rr', 0)}\n"
-        f"🏭 القطاعات: {stats.get('sectors', 0)}\n"
-        f"⚡ RSI تشبع شرائي: {stats.get('rsi_overbought', 0)}\n"
-        f"⚡ RSI تشبع بيعي: {stats.get('rsi_oversold', 0)}\n"
-        f"📊 MACD صاعد: {stats.get('macd_bullish', 0)}\n"
-        f"📊 MACD هابط: {stats.get('macd_bearish', 0)}"
+        f"🏭 القطاعات: {stats.get('sectors', 0)}"
     )
     send_message(chat_id, msg)
 
@@ -588,17 +589,14 @@ def cmd_about(chat_id):
         "━━━━━━━━━━━━━━━━━━━━\n"
         "✨ *المميزات:*\n"
         "• 84 سهم × 6 مصادر شرعية\n"
-        "• سعر من مصدرين (EGXBot + Mubasher)\n"
+        "• سعر من مصدرين\n"
         "• دعوم ومقاومات + R/R\n"
-        "• مؤشرات فنية: RSI, MACD, MA\n"
-        "• تقييم فني\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
+        "• RSI, MACD, MA, Fibonacci\n\n"
         "🔧 *التقنية:*\n"
-        "• GitHub Actions (يوميًا 5 مساءً)\n"
+        "• GitHub Actions (5 مساءً)\n"
         "• Telegram Bot (Vercel)\n"
-        "• Google Drive (تخزين)\n\n"
-        "📌 *الإصدار:* 1.0\n"
-        "📅 *آخر تحديث للمشروع:* 2026-09"
+        "• Google Drive\n\n"
+        "📌 *الإصدار:* 2.0"
     )
 
 
@@ -606,12 +604,61 @@ def cmd_about(chat_id):
 # Webhook Handler
 # ============================================================
 class handler(BaseHTTPRequestHandler):
+
     def do_POST(self):
         try:
             content_length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(content_length)
             update = json.loads(body.decode("utf-8"))
 
+            # 1) استقبال Callback (ضغط زر)
+            if "callback_query" in update:
+                cb = update["callback_query"]
+                chat_id = cb["message"]["chat"]["id"]
+                data = cb["data"]
+
+                hints = {
+                    "hint_search": "🔍 اكتب:\n`/search BIOC`",
+                    "hint_price": "💰 اكتب:\n`/price BIOC`",
+                    "hint_stock": "📈 اكتب:\n`/stock BIOC`",
+                    "hint_tech": "📊 اكتب:\n`/tech BIOC`",
+                }
+
+                if data in hints:
+                    send_message(chat_id, hints[data])
+                elif data == "cmd_pure":
+                    cmd_pure(chat_id)
+                elif data == "cmd_opportunities":
+                    cmd_opportunities(chat_id)
+                elif data == "cmd_warnings":
+                    cmd_warnings(chat_id)
+                elif data == "cmd_top":
+                    cmd_top(chat_id)
+                elif data == "cmd_stats":
+                    cmd_stats(chat_id)
+                elif data == "cmd_update":
+                    trigger_update(chat_id)
+                elif data == "cmd_about":
+                    cmd_about(chat_id)
+                elif data == "cmd_help":
+                    cmd_help(chat_id)
+
+                # إغلاق loading
+                try:
+                    requests.post(
+                        f"{TELEGRAM_API}/answerCallbackQuery",
+                        data={"callback_query_id": cb["id"]},
+                        timeout=5
+                    )
+                except:
+                    pass
+
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"OK")
+                return
+
+            # 2) استقبال Messages عادية
             if "message" not in update:
                 self.send_response(200)
                 self.end_headers()
@@ -626,40 +673,32 @@ class handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
 
-            # معالجة الأوامر
             parts = text.split(maxsplit=1)
             command = parts[0].lower() if parts else ""
             arg = parts[1] if len(parts) > 1 else ""
 
             if command == "/start":
                 cmd_start(chat_id)
+            elif command == "/menu":
+                send_main_menu(chat_id)
             elif command == "/help":
                 cmd_help(chat_id)
+                send_main_menu(chat_id)
             elif command == "/search":
-                if arg:
-                    cmd_search(chat_id, arg)
-                else:
-                    send_message(chat_id, "❌ الصيغة: `/search BIOC`")
+                if arg: cmd_search(chat_id, arg)
+                else: send_message(chat_id, "❌ الصيغة: `/search BIOC`")
             elif command == "/price":
-                if arg:
-                    cmd_price(chat_id, arg)
-                else:
-                    send_message(chat_id, "❌ الصيغة: `/price BIOC`")
+                if arg: cmd_price(chat_id, arg)
+                else: send_message(chat_id, "❌ الصيغة: `/price BIOC`")
             elif command == "/stock":
-                if arg:
-                    cmd_stock(chat_id, arg)
-                else:
-                    send_message(chat_id, "❌ الصيغة: `/stock BIOC`")
+                if arg: cmd_stock(chat_id, arg)
+                else: send_message(chat_id, "❌ الصيغة: `/stock BIOC`")
             elif command == "/tech":
-                if arg:
-                    cmd_tech(chat_id, arg)
-                else:
-                    send_message(chat_id, "❌ الصيغة: `/tech BIOC`")
+                if arg: cmd_tech(chat_id, arg)
+                else: send_message(chat_id, "❌ الصيغة: `/tech BIOC`")
             elif command == "/volume":
-                if arg:
-                    cmd_volume(chat_id, arg)
-                else:
-                    send_message(chat_id, "❌ الصيغة: `/volume BIOC`")
+                if arg: cmd_volume(chat_id, arg)
+                else: send_message(chat_id, "❌ الصيغة: `/volume BIOC`")
             elif command == "/pure":
                 cmd_pure(chat_id)
             elif command == "/opportunities":
@@ -669,39 +708,5 @@ class handler(BaseHTTPRequestHandler):
             elif command == "/top":
                 cmd_top(chat_id)
             elif command == "/sector":
-                if arg:
-                    cmd_sector(chat_id, arg)
+                if arg: cmd_sector(chat_id, arg)
                 else:
-                    send_message(chat_id, "❌ الصيغة: `/sector أدوية`")
-            elif command == "/history":
-                if arg:
-                    cmd_history(chat_id, arg)
-                else:
-                    send_message(chat_id, "❌ الصيغة: `/history BIOC`")
-            elif command == "/stats":
-                cmd_stats(chat_id)
-            elif command == "/update":
-                trigger_update(chat_id)
-            elif command == "/about":
-                cmd_about(chat_id)
-            else:
-                send_message(chat_id,
-                    "❓ أمر غير معروف\n\n"
-                    "اكتب `/help` لعرض الأوامر"
-                )
-
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"OK")
-
-        except Exception as e:
-            print(f"❌ Handler error: {e}")
-            import traceback
-            traceback.print_exc()
-            self.send_response(200)
-            self.end_headers()
-
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"Sharayia Bot is running!")
