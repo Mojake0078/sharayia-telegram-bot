@@ -1,6 +1,6 @@
 """
 Sharayia Stocks - Telegram Bot
-Vercel Serverless Function
+Vercel Serverless Function (OAuth Version)
 """
 
 import os
@@ -9,7 +9,8 @@ import requests
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 
-from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
 
@@ -18,7 +19,9 @@ from googleapiclient.discovery import build
 # ============================================================
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "")
-GDRIVE_CREDENTIALS = os.environ.get("GDRIVE_CREDENTIALS_JSON", "")
+OAUTH_CLIENT_ID = os.environ.get("OAUTH_CLIENT_ID", "")
+OAUTH_CLIENT_SECRET = os.environ.get("OAUTH_CLIENT_SECRET", "")
+OAUTH_REFRESH_TOKEN = os.environ.get("OAUTH_REFRESH_TOKEN", "")
 GH_PAT = os.environ.get("GH_PAT", "")
 GH_REPO = os.environ.get("GH_REPO", "Mojake0078/sharayia-stocks")
 GH_WORKFLOW = os.environ.get("GH_WORKFLOW", "daily_update.yml")
@@ -27,27 +30,36 @@ TELEGRAM_API = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
 
 # ============================================================
-# Google Drive
+# Google Drive (OAuth)
 # ============================================================
 _data_cache = {"data": None, "time": None}
 
 
 def get_drive_service():
+    """يربط Google Drive عبر OAuth"""
     try:
-        creds_dict = json.loads(GDRIVE_CREDENTIALS)
-    except Exception as e:
-        print(f"⚠️ Credentials parse error: {e}")
-        return None
+        if not all([OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET, OAUTH_REFRESH_TOKEN]):
+            print("⚠️ OAuth credentials missing")
+            return None
 
-    creds = service_account.Credentials.from_service_account_info(
-        creds_dict,
-        scopes=["https://www.googleapis.com/auth/drive.readonly"]
-    )
-    return build("drive", "v3", credentials=creds, cache_discovery=False)
+        creds = Credentials(
+            token=None,
+            refresh_token=OAUTH_REFRESH_TOKEN,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=OAUTH_CLIENT_ID,
+            client_secret=OAUTH_CLIENT_SECRET,
+            scopes=["https://www.googleapis.com/auth/drive"],
+        )
+        creds.refresh(Request())
+
+        return build("drive", "v3", credentials=creds, cache_discovery=False)
+    except Exception as e:
+        print(f"⚠️ Drive service error: {e}")
+        return None
 
 
 def get_bot_data():
-    # Cache 5 دقايق
+    """يقرأ bot_data.json من Drive (cache 5 دقايق)"""
     if _data_cache["data"] and _data_cache["time"]:
         delta = (datetime.now() - _data_cache["time"]).total_seconds()
         if delta < 300:
@@ -167,7 +179,7 @@ def trigger_update(chat_id):
                 "📱 هيتم إرسال التقرير تلقائيًا"
             )
         else:
-            send_message(chat_id, f"❌ فشل التحديث: {r.status_code}")
+            send_message(chat_id, f"❌ فشل التحديث: {r.status_code}\n{escape_md(r.text[:200])}")
     except Exception as e:
         send_message(chat_id, f"❌ خطأ: {escape_md(str(e))}")
 
@@ -222,7 +234,7 @@ def cmd_help(chat_id):
 def cmd_search(chat_id, code):
     data = get_bot_data()
     if not data:
-        send_message(chat_id, "❌ لا توجد بيانات")
+        send_message(chat_id, "❌ لا توجد بيانات — شغّل `/update` الأول")
         return
 
     stock = find_stock(data, code)
@@ -555,7 +567,7 @@ def cmd_sector(chat_id, sector_name):
 def cmd_stats(chat_id):
     data = get_bot_data()
     if not data:
-        send_message(chat_id, "❌ لا توجد بيانات")
+        send_message(chat_id, "❌ لا توجد بيانات — شغّل `/update` الأول")
         return
 
     stats = data.get("stats", {})
@@ -595,7 +607,7 @@ def cmd_about(chat_id):
         "🔧 *التقنية:*\n"
         "• GitHub Actions (5 مساءً)\n"
         "• Telegram Bot (Vercel)\n"
-        "• Google Drive\n\n"
+        "• Google Drive (OAuth)\n\n"
         "📌 *الإصدار:* 2.0"
     )
 
@@ -611,7 +623,7 @@ class handler(BaseHTTPRequestHandler):
             body = self.rfile.read(content_length)
             update = json.loads(body.decode("utf-8"))
 
-            # 1) استقبال Callback (ضغط زر)
+            # 1) Callback (أزرار)
             if "callback_query" in update:
                 cb = update["callback_query"]
                 chat_id = cb["message"]["chat"]["id"]
@@ -643,7 +655,6 @@ class handler(BaseHTTPRequestHandler):
                 elif data == "cmd_help":
                     cmd_help(chat_id)
 
-                # إغلاق loading
                 try:
                     requests.post(
                         f"{TELEGRAM_API}/answerCallbackQuery",
@@ -658,7 +669,7 @@ class handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"OK")
                 return
 
-            # 2) استقبال Messages عادية
+            # 2) Messages
             if "message" not in update:
                 self.send_response(200)
                 self.end_headers()
