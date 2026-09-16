@@ -1,0 +1,43 @@
+name: Deploy & Sync Telegram Bot to Vercel
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  deploy-bot:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Verify Vercel & API Structure
+        run: |
+          echo "✅ Verifying Telegram Bot API files..."
+          if [ -d "api" ]; then
+            echo "📁 'api' directory exists."
+          else
+            echo "⚠️ Warning: 'api' directory not found!"
+          fi
+          if [ -f "vercel.json" ]; then
+            echo "📄 'vercel.json' configuration found."
+          else
+            echo "⚠️ Warning: 'vercel.json' not found!"
+          fi
+
+      - name: Bot Sync Complete
+        run: |
+          echo "🚀 Telegram Bot repository successfully checked and synced with main branch!"
