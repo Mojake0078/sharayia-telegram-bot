@@ -118,7 +118,8 @@ def send_message(chat_id, text, parse_mode="Markdown", reply_markup=None):
 def escape_md(text):
     if text is None:
         return "—"
-    chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
+    # تم إزالة النقطة '.' من قائمة الحروف لتظهر الأرقام العشرية بشكل صحيح بدون باكسلاش
+    chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '!']
     text = str(text)
     for c in chars:
         text = text.replace(c, f"\\{c}")
