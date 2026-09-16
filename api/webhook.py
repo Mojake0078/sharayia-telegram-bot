@@ -1,6 +1,6 @@
 """
 Sharayia Stocks - Telegram Bot
-Vercel Serverless Function (OAuth Version) - Updated with ATR & Stop Loss
+Vercel Serverless Function (OAuth Version) - Part 1
 """
 
 import os
@@ -160,9 +160,6 @@ def send_main_menu(chat_id, header="🎯 *القائمة الرئيسية*\n\nا
     send_message(chat_id, header, reply_markup=get_main_menu_keyboard())
 
 
-# ============================================================
-# Trigger GitHub Update
-# ============================================================
 def trigger_update(chat_id):
     url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/{GH_WORKFLOW}/dispatches"
     headers = {
@@ -184,17 +181,12 @@ def trigger_update(chat_id):
         send_message(chat_id, f"❌ خطأ: {escape_md(str(e))}")
 
 
-# ============================================================
-# Helper
-# ============================================================
 def find_stock(data, code):
     code = code.upper().strip()
     for stock in data.get("stocks", []):
         if str(stock.get("الرمز", "")).upper() == code:
             return stock
     return None
-
-
 # ============================================================
 # الأوامر
 # ============================================================
@@ -596,8 +588,6 @@ class handler(BaseHTTPRequestHandler):
             elif command == "/volume":
                 if arg: cmd_volume(chat_id, arg)
                 else: send_message(chat_id, "❌ الصيغة: `/volume BIOC`")
-            elif command == "ومق":
-                pass
             elif command == "/pure": cmd_pure(chat_id)
             elif command == "/opportunities": cmd_opportunities(chat_id)
             elif command == "/warnings": cmd_warnings(chat_id)
