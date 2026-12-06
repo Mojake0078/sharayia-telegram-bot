@@ -5,6 +5,7 @@ Vercel Serverless Function - reads the report from the repo
 
 import os
 import json
+import time
 import requests
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
@@ -14,6 +15,7 @@ from http.server import BaseHTTPRequestHandler
 # الإعدادات
 # ============================================================
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+# اختياري: مطلوب فقط لأمر /update (تشغيل الـ workflow). القراءة مش محتاجة توكن.
 GH_PAT = os.environ.get("GH_PAT", "")
 GH_REPO = os.environ.get("GH_REPO", "Mojake0078/sharayia-stocks")
 GH_BRANCH = os.environ.get("GH_BRANCH", "main")
@@ -37,15 +39,9 @@ def get_bot_data():
             return _data_cache["data"]
 
     try:
-        url = f"https://api.github.com/repos/{GH_REPO}/contents/{BOT_DATA_PATH}"
-        headers = {
-            "Accept": "application/vnd.github.raw",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        if GH_PAT:
-            headers["Authorization"] = f"Bearer {GH_PAT}"
-
-        r = requests.get(url, headers=headers, params={"ref": GH_BRANCH}, timeout=20)
+        # raw.githubusercontent — بدون توكن، الريبو عام
+        url = f"https://raw.githubusercontent.com/{GH_REPO}/{GH_BRANCH}/{BOT_DATA_PATH}"
+        r = requests.get(url, params={"t": int(time.time())}, timeout=20)
 
         if r.status_code != 200:
             print(f"⚠️ GitHub read failed {r.status_code}: {r.text[:200]}")
@@ -129,6 +125,14 @@ def send_main_menu(chat_id, header="🎯 *القائمة الرئيسية*\n\nا
 
 
 def trigger_update(chat_id):
+    if not GH_PAT:
+        send_message(chat_id,
+            "ℹ️ *التحديث اليدوي مش متاح*\n\n"
+            "البيانات بتتحدّث تلقائيًا كل يوم.\n"
+            "لو عايز تشغّله بنفسك، محتاج توكن GitHub في إعدادات البوت."
+        )
+        return
+
     url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/{GH_WORKFLOW}/dispatches"
     headers = {
         "Authorization": f"token {GH_PAT}",
