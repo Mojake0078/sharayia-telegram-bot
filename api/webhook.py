@@ -1,89 +1,53 @@
 """
 Sharayia Stocks - Telegram Bot
-Vercel Serverless Function (OAuth Version) - Part 1
+Vercel Serverless Function - reads the report from the repo
 """
 
 import os
 import json
+import time
 import requests
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
-
-from google.oauth2.credentials import Credentials
-from google.auth.transport.requests import Request
-from googleapiclient.discovery import build
 
 
 # ============================================================
 # الإعدادات
 # ============================================================
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "")
-OAUTH_CLIENT_ID = os.environ.get("OAUTH_CLIENT_ID", "")
-OAUTH_CLIENT_SECRET = os.environ.get("OAUTH_CLIENT_SECRET", "")
-OAUTH_REFRESH_TOKEN = os.environ.get("OAUTH_REFRESH_TOKEN", "")
+# اختياري: مطلوب فقط لأمر /update (تشغيل الـ workflow). القراءة مش محتاجة توكن.
 GH_PAT = os.environ.get("GH_PAT", "")
 GH_REPO = os.environ.get("GH_REPO", "Mojake0078/sharayia-stocks")
+GH_BRANCH = os.environ.get("GH_BRANCH", "main")
 GH_WORKFLOW = os.environ.get("GH_WORKFLOW", "daily_update.yml")
+BOT_DATA_PATH = os.environ.get("BOT_DATA_PATH", "data/bot_data.json")
 
 TELEGRAM_API = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
 
 # ============================================================
-# Google Drive (OAuth)
+# بيانات البوت (من الريبو، مش من Drive)
 # ============================================================
 _data_cache = {"data": None, "time": None}
 
 
-def get_drive_service():
-    """يربط Google Drive عبر OAuth"""
-    try:
-        if not all([OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET, OAUTH_REFRESH_TOKEN]):
-            print("⚠️ OAuth credentials missing")
-            return None
-
-        creds = Credentials(
-            token=None,
-            refresh_token=OAUTH_REFRESH_TOKEN,
-            token_uri="https://oauth2.googleapis.com/token",
-            client_id=OAUTH_CLIENT_ID,
-            client_secret=OAUTH_CLIENT_SECRET,
-            scopes=["https://www.googleapis.com/auth/drive"],
-        )
-        creds.refresh(Request())
-
-        return build("drive", "v3", credentials=creds, cache_discovery=False)
-    except Exception as e:
-        print(f"⚠️ Drive service error: {e}")
-        return None
-
-
 def get_bot_data():
-    """يقرأ bot_data.json من Drive (cache 5 دقايق)"""
+    """يقرأ bot_data.json من الريبو (cache 5 دقايق)"""
     if _data_cache["data"] and _data_cache["time"]:
         delta = (datetime.now() - _data_cache["time"]).total_seconds()
         if delta < 300:
             return _data_cache["data"]
 
     try:
-        service = get_drive_service()
-        if not service:
+        # raw.githubusercontent — بدون توكن، الريبو عام
+        url = f"https://raw.githubusercontent.com/{GH_REPO}/{GH_BRANCH}/{BOT_DATA_PATH}"
+        r = requests.get(url, params={"t": int(time.time())}, timeout=20)
+
+        if r.status_code != 200:
+            print(f"⚠️ GitHub read failed {r.status_code}: {r.text[:200]}")
             return None
 
-        query = f"name='bot_data.json' and '{DRIVE_FOLDER_ID}' in parents and trashed=false"
-        results = service.files().list(
-            q=query,
-            fields="files(id, modifiedTime)"
-        ).execute()
-
-        files = results.get("files", [])
-        if not files:
-            print("⚠️ bot_data.json not found")
-            return None
-
-        file_id = files[0]["id"]
-        content = service.files().get_media(fileId=file_id).execute()
-        data = json.loads(content.decode("utf-8"))
+        data = r.json()
 
         _data_cache["data"] = data
         _data_cache["time"] = datetime.now()
@@ -161,6 +125,14 @@ def send_main_menu(chat_id, header="🎯 *القائمة الرئيسية*\n\nا
 
 
 def trigger_update(chat_id):
+    if not GH_PAT:
+        send_message(chat_id,
+            "ℹ️ *التحديث اليدوي مش متاح*\n\n"
+            "البيانات بتتحدّث تلقائيًا كل يوم.\n"
+            "لو عايز تشغّله بنفسك، محتاج توكن GitHub في إعدادات البوت."
+        )
+        return
+
     url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/{GH_WORKFLOW}/dispatches"
     headers = {
         "Authorization": f"token {GH_PAT}",
